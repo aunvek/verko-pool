@@ -4,25 +4,24 @@
 
 **by aunvek & GPT-6.2**
 
-## v1.6 Beta — table-space trajectory overlay
+## v1.7 Beta — finite-energy multi-ball prediction
 
-Experimental Luau overlay. No menu or separate table. Insert toggles lines; End closes the overlay.
+Experimental Luau overlay, without a menu or a separate table. Insert toggles lines; End closes the overlay.
 
-White = cue ball; gold = object ball; cyan = cue ball after impact.
+White = cue ball; gold = other moving balls. Endpoint markers show simulated final positions, not guaranteed outcomes.
 
-## Architecture
+## Changes
 
-- Identifies the observed Balls/Ball0..Ball15 and TableModel/PoolTable_N meshes.
-- Calculates collisions in a horizontal table-local plane using mesh dimensions and ball radius, then projects the result onto the screen.
-- Reuses line and marker instances instead of recreating them every frame.
-- Limits visual updates to 60 Hz, refreshes object discovery every two seconds, hides prediction while observed balls are moving, and cleans up render/input connections on exit.
-- Estimates shot direction from recognized cue geometry or a pointer ray; retains pointer direction during power charging.
-- Handles transient missing objects and render errors without repeatedly printing the same warning.
+- Reads the visible power percentage from the pool interface. If it is absent or zero, no extended path is displayed.
+- Simulates all detected balls, with individual estimated radii, velocity, friction, energy loss, cushion reflections, pocket capture and chained equal-mass collisions.
+- Uses adaptive bounded integration steps, a finite time horizon, cached trajectories and reusable visual instances. Visual refresh is capped at 30 Hz to limit computation.
+- Maintains the table-local plane and hides predictions while real balls are moving.
+- Does not send shot commands or modify the game's state.
 
-## Research and limitations
+## Verification and limitations
 
-The studio's public [development log](https://devquo.games/) describes a 2D physics engine rendered in 3D, cue-ball spin, and changes to pocket positions and replication. The [official game page](https://www.roblox.com/games/116921506811323/8-Ball-Duels) lists equipment, trickshots and 9-ball mode, and warns of permanent bans for cheating.
+Seven numerical tests of the simulation logic passed under Lua 5.4 with a Vector2 compatibility shim: zero power, increasing distance with power, chain collisions, untouched stationary ball, unchanged input snapshot, cushion bounce and pocket capture. These tests do not validate the Roblox integration.
 
-The exact physics constants, cushion and pocket geometry, current cue orientation, power and spin are not verified. Cushion inset fractions and collision behavior are approximations. No multi-ball time simulation, calibrated force or spin model. No remotes or automated shots.
+The studio's [public development log](https://devquo.games/) confirms a custom 2D physics engine rendered in 3D. The [equipment catalog](https://8ballduels-wiki.wiki/wiki/equipment/) reports different cue attributes but no exact conversion formula. The simulation's power curve, drag, restitution, cushion offsets and pocket capture radius are estimates. Spin and cue-specific force multipliers are not calibrated. Exact native cue direction and percentage-label detection remain untested in-game. No measured frame-time or accuracy guarantee.
 
-The new version has been source-reviewed, not runtime-tested in Roblox. Use only in an authorized environment. Review any remote code before running it.
+Use only in authorized environments. Review remote code before running. Runtime compatibility is unverified.
