@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>verko. / pool</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#0b0b0c;color:#e8e1d9;font:15px system-ui,sans-serif}main{max-width:1150px;margin:auto;padding:20px}header{display:flex;align-items:center;justify-content:space-between;border-bottom:2px solid #95232e;margin-bottom:20px;padding-bottom:14px}h1{font-size:36px;margin:0;letter-spacing:-2px}small,p{color:#a59e9d}.layout{display:grid;grid-template-columns:240px 1fr;gap:18px}aside,article{background:#151517;border:1px solid #363234;border-radius:5px;padding:16px}label{display:block;margin:16px 0 5px}button,select{background:#232325;color:#eee;border:1px solid #4d4547;border-radius:3px;padding:10px;font:inherit;width:100%}button{cursor:pointer;margin-top:10px}button.primary{background:#95232e;border-color:#95232e}button:disabled{opacity:.4;cursor:default}input[type=range]{width:100%;accent-color:#a22a37}canvas{width:100%;height:auto;display:block;touch-action:manipulation;background:#103f34;border-radius:6px;border:8px solid #302224;cursor:crosshair}.stats{display:flex;gap:16px;flex-wrap:wrap;padding-top:12px;color:#bfb5b1;font-size:13px}#status{min-height:24px;color:#e1bebf}footer{font-size:12px;color:#888;margin-top:18px}@media(max-width:720px){main{padding:12px}.layout{grid-template-columns:1fr}article{grid-row:1}}
+</style></head>
+<body><main><header><div><h1>verko.</h1><small>pool / by aunvek &amp; GPT-6.2</small></div><small>v1.0 beta</small></header>
+<div class="layout"><aside><strong>training / controls</strong><label for="layout">Cenário</label><select id="layout"><option value="rack">Abertura</option><option value="cut">Corte</option><option value="bank">Tabela</option></select>
+<label for="angle">Ângulo <output id="aOut">0°</output></label><input id="angle" type="range" min="-180" max="180" step=".1" value="0">
+<label for="power">Força <output id="pOut">65%</output></label><input id="power" type="range" min="1" max="100" value="65">
+<label><input id="preview" type="checkbox" checked> Prever trajetórias</label>
+<button id="shoot" class="primary">Tacar</button><button id="reset">Reiniciar cenário</button><p>Clique na mesa para ajustar a direção. As linhas tracejadas mostram uma previsão simplificada.</p></aside>
+<article><canvas id="table" width="900" height="450" aria-label="Mesa de sinuca para treino"></canvas><div class="stats"><span id="status" role="status">Pronto</span><span id="remaining"></span><span id="shots"></span></div></article></div>
+<footer>Simulador independente · física aproximada · sem conexão com Roblox.</footer></main>
+<script src="physics.js"></script><script src="app.js"></script></body></html>
