@@ -4,24 +4,18 @@
 
 **by aunvek & GPT-6.2**
 
-## v1.2 Beta — 8 Ball Duels trajectory overlay
+## v1.3 Beta — automatic trajectory overlay
 
-Native Luau screen-space overlay for manually marked positions. No separate practice table.
+Experimental Luau overlay that draws directly over the existing 8 Ball Duels table. No menu, separate table or manual marking.
 
 ```lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/aunvek/verko-pool/main/verko.lua"))()
 ```
 
-Requires an environment supporting HttpGet and loadstring. Review source before running remote code. The script checks the 8 Ball Duels experience IDs.
+Insert toggles the lines; End closes the overlay. White = cue ball, gold = object ball, cyan = cue ball after impact.
 
-## Controls
+## Compatibility
 
-1. Open the table and press Calibrar. Mark the upper-left and lower-right inner cushion corners.
-2. Mark the white ball center. Press Adicionar bolas and mark the other ball centers, then Concluir. Tapping an already marked target removes it.
-3. Press Fixar mira and mark the shot direction, or Mira mouse to follow the cursor.
-4. White line = cue ball before collision; gold = object ball; cyan = cue ball after collision. Insert toggles the panel; drag the header to move it.
-5. After each shot, mark the new white ball position and clear/re-mark the other balls. Recalibrate if the table changes size or position.
+Automatic discovery uses conservative object-name and geometry heuristics for visible Workspace or PlayerGui objects. The actual game's object schema is not verified. If no matching table/balls are found, the overlay remains hidden and emits a warning. Aim uses a recognized cue stick or an estimated cursor direction. Rectangular screen-space collision model, no spin or force calibration. Does not automate shots or access remotes.
 
-## Limitations
-
-Manual markings, approximate ball radius, idealized equal-mass collision and cushion reflections. No automatic ball detection, actual cue angle or power reading, spin or calibrated real-game physics. Each branch stops at the next object collision or its bounce limit; not a full multi-ball simulation. The overlay does not send shots or access game remotes. Runtime compatibility in 8 Ball Duels has not been verified. Use in environments where such overlays are permitted.
+Runtime compatibility has not been tested. Use only where permitted. Review source before running remote code.
