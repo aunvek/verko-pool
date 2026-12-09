@@ -33,7 +33,8 @@ local panel=ui("Frame",gui,{Position=UDim2.new(0,12,1,-12),AnchorPoint=Vector2.n
 local function label(text,x,y,w,h,size,color)
     return ui("TextLabel",panel,{Position=UDim2.fromOffset(x,y),Size=UDim2.fromOffset(w,h),Text=text,TextSize=size,TextColor3=color or white,Font=Enum.Font.Code,BackgroundTransparency=1,TextXAlignment=Enum.TextXAlignment.Left,ZIndex=6})
 end
-label("verko.",10,5,180,30,24)
+local header=label("verko.",10,5,180,30,24)
+header.Active=true
 label("pool / v1.2b",10,36,220,14,11,muted)
 ui("Frame",panel,{Position=UDim2.fromOffset(10,55),Size=UDim2.fromOffset(224,2),BackgroundColor3=red,BorderSizePixel=0,ZIndex=6})
 local status=label("Calibre a mesa para começar",10,61,224,34,11,muted)
@@ -216,6 +217,27 @@ capture.InputBegan:Connect(function(input)
     end
 end)
 local connections={}
+local dragStart,dragPosition,dragInput
+header.InputBegan:Connect(function(input)
+    if input.UserInputType==Enum.UserInputType.MouseButton1 or input.UserInputType==Enum.UserInputType.Touch then
+        dragInput=input
+        dragStart=Vector2.new(input.Position.X,input.Position.Y)
+        dragPosition=panel.AbsolutePosition
+    end
+end)
+connections[3]=UIS.InputChanged:Connect(function(input)
+    if not dragInput then return end
+    if input.UserInputType==Enum.UserInputType.MouseMovement or input==dragInput then
+        local delta=Vector2.new(input.Position.X,input.Position.Y)-dragStart
+        local pos=dragPosition+delta
+        local size=canvas.AbsoluteSize
+        panel.AnchorPoint=Vector2.zero
+        panel.Position=UDim2.fromOffset(math.clamp(pos.X,0,math.max(0,size.X-panel.AbsoluteSize.X)),math.clamp(pos.Y,0,math.max(0,size.Y-panel.AbsoluteSize.Y)))
+    end
+end)
+connections[4]=UIS.InputEnded:Connect(function(input)
+    if input==dragInput then dragInput=nil end
+end)
 local lastSize=canvas.AbsoluteSize
 connections[1]=RunService.RenderStepped:Connect(function()
     local size=canvas.AbsoluteSize
