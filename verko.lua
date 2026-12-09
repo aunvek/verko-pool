@@ -1,6 +1,6 @@
--- verko. / pool v1.3-beta | by aunvek & GPT-6.2
+-- verko. / pool v1.4-beta | by aunvek & GPT-6.2
 -- Automatic best-effort trajectory overlay, no menu or manual calibration.
--- Object names and geometry must be verified against the actual experience.
+-- Ball and table names confirmed by user diagnostic; cushion offsets and aim remain estimates.
 if game.PlaceId ~= 116921506811323 and game.GameId ~= 10526463655 then return end
 local Players=game:GetService("Players")
 local RunService=game:GetService("RunService")
@@ -109,11 +109,11 @@ local function ballId(o)
 end
 local function tableName(o)
     local n=norm(o.Name)
-    return n=="cloth" or n=="felt" or n=="playfield" or n=="playingsurface" or n=="tablesurface" or n=="tablefelt" or n=="tablecloth" or n=="pooltable"
+    return (o:IsA("BasePart") and o.Parent and o.Parent.Name=="TableModel" and n:match("^pooltable%d+$")~=nil) or n=="cloth" or n=="felt" or n=="playfield" or n=="playingsurface" or n=="tablesurface" or n=="tablefelt" or n=="tablecloth" or n=="pooltable"
 end
 local function stickName(o)
     local n=norm(o.Name)
-    return n=="cuestick" or n=="poolcue" or n=="stick" or n=="cue"
+    return n=="cuestick" or n=="poolcue" or n=="stick" or n=="cue" or n:match("^atlantistier%d+$")~=nil
 end
 local function visibleGui(o)
     local p=o
@@ -156,6 +156,19 @@ local function screenObject(o,cam)
     end end end
     return center,lo,hi
 end
+-- Estimate apparent sphere radius using world-space dimensions, not rotated box corners.
+local function sphereRadius(o,cam)
+    if not o:IsA("BasePart") then return nil end
+    local s=o.Size
+    local r=math.min(s.X,s.Y,s.Z)/2
+    if r<=0 then return nil end
+    local a=project(cam,o.Position-cam.CFrame.RightVector*r)
+    local b=project(cam,o.Position+cam.CFrame.RightVector*r)
+    local c=project(cam,o.Position-cam.CFrame.UpVector*r)
+    local d=project(cam,o.Position+cam.CFrame.UpVector*r)
+    if not (a and b and c and d) then return nil end
+    return ((b-a).Magnitude+(d-c).Magnitude)/4
+end
 local candidates={balls={},tables={},sticks={}}
 local function scan()
     local nextSet={balls={},tables={},sticks={}}
@@ -178,8 +191,8 @@ local function detect(cam)
         local c,a,b=screenObject(item.o,cam)
         if c then
             local s=b-a
-            local r=(s.X+s.Y)/4
-            if r>=2 and r<=cam.ViewportSize.X*.05 and math.max(s.X,s.Y)/math.max(1,math.min(s.X,s.Y))<1.8 then
+            local r=sphereRadius(item.o,cam) or (s.X+s.Y)/4
+            if r>=2 and r<=cam.ViewportSize.X*.05 and (item.o:IsA("BasePart") and item.o.Parent.Name=="Balls" or math.max(s.X,s.Y)/math.max(1,math.min(s.X,s.Y))<1.8) then
                 local key=item.o.Parent
                 local g=groups[key]
                 if not g then g={byId={},root=item.root};groups[key]=g end
@@ -210,7 +223,20 @@ local function detect(cam)
                     for _,v in pairs(best.byId) do
                         if v.p.X<a.X or v.p.X>b.X or v.p.Y<a.Y or v.p.Y>b.Y then ok=false;break end
                     end
-                    if ok and s.X*s.Y<score then rect={min=a,max=b};score=s.X*s.Y end
+                    local confirmed=t.o:IsA("BasePart") and t.o.Parent and t.o.Parent.Name=="TableModel" and norm(t.o.Name):match("^pooltable%d+$")
+                    local rank=s.X*s.Y*(confirmed and .1 or 1)
+                    if ok and rank<score then
+                        -- Mesh includes wooden border; approximate inside cushion rectangle.
+                        local inset=confirmed and Vector2.new(s.X*.047,s.Y*.085) or Vector2.zero
+                        local lo,hi=a+inset,b-inset
+                        -- Do not cut off visible ball centers at a cushion.
+                        for _,v in pairs(best.byId) do
+                            lo=Vector2.new(math.min(lo.X,v.p.X-r),math.min(lo.Y,v.p.Y-r))
+                            hi=Vector2.new(math.max(hi.X,v.p.X+r),math.max(hi.Y,v.p.Y+r))
+                        end
+                        rect={min=lo,max=hi}
+                        score=rank
+                    end
                 end
             end
         end
@@ -218,7 +244,7 @@ local function detect(cam)
     if not rect then return nil end
     local found={}
     for id,v in pairs(best.byId) do
-        if id~=0 and math.abs(v.r-r)<r*.65 then table.insert(found,v.p) end
+        if id~=0 and (best.root==workspace or math.abs(v.r-r)<r*.65) then table.insert(found,v.p) end
     end
     local direction,nearest=nil,math.huge
     for _,t in ipairs(candidates.sticks) do
@@ -250,6 +276,7 @@ local function redraw(cam)
         if not warned then warn("[verko/pool] table or ball schema not detected; overlay hidden");warned=true end
         return
     end
+    if warned then print("[verko/pool] table detected | targets "..#targets) end
     warned=false
     local low=bounds.min+Vector2.new(r,r)
     local high=bounds.max-Vector2.new(r,r)
