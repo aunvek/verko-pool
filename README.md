@@ -4,19 +4,24 @@
 
 **by aunvek & GPT-6.2**
 
-## Roblox / Luau — v1.1 Beta
+## v1.1 Beta — Roblox Luau
 
-`verko.lua` is a self-contained native Roblox LocalScript for a practice pool table.
+Self-contained pool practice simulator with a native Roblox interface. All balls and trajectories are simulated separately from the live game.
 
-1. Open an experience you own in Roblox Studio.
-2. Create a LocalScript in StarterPlayer > StarterPlayerScripts.
-3. Paste the contents of [verko.lua](verko.lua).
-4. Press Play. Click or tap the practice table to aim, adjust force with +/- and press TACAR. Insert toggles the panel.
+## Loader
 
-Includes six pockets, equal-mass collisions, cushions, friction, 240 Hz fixed simulation steps, trajectory preview, three practice layouts and reset. All balls and trajectories are simulated locally in a separate ScreenGui. It does not inspect or modify the live 8 Ball Duels table, automate live shots, or connect to its remotes.
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/aunvek/verko-pool/main/verko.lua"))()
+```
 
-The Roblox port is not yet runtime-tested in Studio. Physics is approximate, without spin or official 8-ball rules, and not calibrated to 8 Ball Duels.
+This loader requires an environment that supports both HttpGet and loadstring. Review the source before executing remote code. In standard Roblox Studio, copy verko.lua into a LocalScript in StarterPlayerScripts in an experience you own and press Play instead.
 
-## Browser edition — v1.0 Beta
+## Controls
 
-The original browser simulator is retained: open `index.html` locally. Run `node tests.js` to check the JavaScript physics. The eight initial JavaScript checks passed; they are not tests of the Luau port.
+Click or tap the practice table to aim, adjust force with +/- and press TACAR. Insert toggles the panel.
+
+Six pockets, collisions, cushion rebounds, friction, 240 Hz fixed simulation steps, trajectory preview, three practice layouts and reset.
+
+## Status
+
+The Luau version is not runtime-tested. Physics is approximate and not calibrated to 8 Ball Duels. This script does not inspect or modify the live game table or automate live shots.
