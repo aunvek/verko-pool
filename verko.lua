@@ -1,4 +1,4 @@
--- verko. / pool v1.4-beta | by aunvek & GPT-6.2
+-- verko. / pool v1.5-beta | by aunvek & GPT-6.2
 -- Automatic best-effort trajectory overlay, no menu or manual calibration.
 -- Ball and table names confirmed by user diagnostic; cushion offsets and aim remain estimates.
 if game.PlaceId ~= 116921506811323 and game.GameId ~= 10526463655 then return end
@@ -185,70 +185,71 @@ local function scan()
     candidates=nextSet
 end
 local warned=false
+local lastReason=""
 local function detect(cam)
+    -- Use the exact observed schema, without requiring the same generic root
+    -- classification or every ball to be inside the projected mesh box.
     local groups={}
+    local count=0
     for _,item in ipairs(candidates.balls) do
-        local c,a,b=screenObject(item.o,cam)
-        if c then
-            local s=b-a
-            local r=sphereRadius(item.o,cam) or (s.X+s.Y)/4
-            if r>=2 and r<=cam.ViewportSize.X*.05 and (item.o:IsA("BasePart") and item.o.Parent.Name=="Balls" or math.max(s.X,s.Y)/math.max(1,math.min(s.X,s.Y))<1.8) then
-                local key=item.o.Parent
-                local g=groups[key]
-                if not g then g={byId={},root=item.root};groups[key]=g end
-                local prev=g.byId[item.id]
-                if not prev or math.abs(s.X-s.Y)<prev.err then g.byId[item.id]={p=c,r=r,err=math.abs(s.X-s.Y)} end
+        local o=item.o
+        if o.Parent and o.Parent.Name=="Balls" and o:IsA("BasePart") and o.Name:match("^Ball%d+$") then
+            local p,visible=project(cam,o.Position)
+            if p and visible then
+                local g=groups[o.Parent]
+                if not g then g={};groups[o.Parent]=g end
+                g[item.id]=o
+                count=count+1
             end
         end
     end
     local best,bestCount=nil,0
     for _,g in pairs(groups) do
-        if g.byId[0] then
-            local count=0
-            for _ in pairs(g.byId) do count=count+1 end
-            if count>bestCount then best,bestCount=g,count end
+        if g[0] then
+            local n=0
+            for _ in pairs(g) do n=n+1 end
+            if n>bestCount then best,bestCount=g,n end
         end
     end
-    if not best or bestCount<2 then return nil end
-    local c=best.byId[0].p
-    local r=best.byId[0].r
+    if not best then return nil,"Ball0 missing | visible balls "..count end
+    local c=project(cam,best[0].Position)
+    local r=sphereRadius(best[0],cam)
+    if not r or r<2 or r>cam.ViewportSize.X*.05 then
+        local _,a,b=screenObject(best[0],cam)
+        if a and b then r=math.min((b-a).X,(b-a).Y)/2 end
+    end
+    if not r or r<2 then return nil,"Ball0 radius unavailable" end
     local rect,score=nil,math.huge
+    local tableCount=0
     for _,t in ipairs(candidates.tables) do
-        if t.root==best.root then
-            local _,a,b=screenObject(t.o,cam)
-            if a then
-                local s=b-a
-                if s.X>r*16 and s.Y>r*8 and s.X/s.Y>1.4 and s.X/s.Y<2.7 and c.X>a.X and c.X<b.X and c.Y>a.Y and c.Y<b.Y then
-                    local ok=true
-                    for _,v in pairs(best.byId) do
-                        if v.p.X<a.X or v.p.X>b.X or v.p.Y<a.Y or v.p.Y>b.Y then ok=false;break end
-                    end
-                    local confirmed=t.o:IsA("BasePart") and t.o.Parent and t.o.Parent.Name=="TableModel" and norm(t.o.Name):match("^pooltable%d+$")
-                    local rank=s.X*s.Y*(confirmed and .1 or 1)
-                    if ok and rank<score then
-                        -- Mesh includes wooden border; approximate inside cushion rectangle.
-                        local inset=confirmed and Vector2.new(s.X*.047,s.Y*.085) or Vector2.zero
-                        local lo,hi=a+inset,b-inset
-                        -- Do not cut off visible ball centers at a cushion.
-                        for _,v in pairs(best.byId) do
-                            lo=Vector2.new(math.min(lo.X,v.p.X-r),math.min(lo.Y,v.p.Y-r))
-                            hi=Vector2.new(math.max(hi.X,v.p.X+r),math.max(hi.Y,v.p.Y+r))
-                        end
-                        rect={min=lo,max=hi}
+        local o=t.o
+        if o.Parent and o.Parent.Name=="TableModel" and o:IsA("BasePart") and o.Name:match("^PoolTable_%d+$") then
+            tableCount=tableCount+1
+            local _,a,b=screenObject(o,cam)
+            if a and b then
+                local size=b-a
+                if size.X>size.Y and size.X>r*10 and size.Y>r*5 and c.X>=a.X-r and c.X<=b.X+r and c.Y>=a.Y-r and c.Y<=b.Y+r then
+                    local rank=size.X*size.Y
+                    if rank<score then
+                        local inset=Vector2.new(size.X*.047,size.Y*.085)
+                        rect={min=a+inset,max=b-inset}
                         score=rank
                     end
                 end
             end
         end
     end
-    if not rect then return nil end
+    if not rect then return nil,"PoolTable mesh not projected near Ball0 | meshes "..tableCount end
     local found={}
-    for id,v in pairs(best.byId) do
-        if id~=0 and (best.root==workspace or math.abs(v.r-r)<r*.65) then table.insert(found,v.p) end
+    for id,o in pairs(best) do
+        if id~=0 then
+            local p=project(cam,o.Position)
+            if p and p.X>=rect.min.X-r and p.X<=rect.max.X+r and p.Y>=rect.min.Y-r and p.Y<=rect.max.Y+r then table.insert(found,p) end
+        end
     end
     local direction,nearest=nil,math.huge
     for _,t in ipairs(candidates.sticks) do
-        if t.root==best.root then
+        if t.o.Parent and t.o:IsDescendantOf(workspace) then
             local p=screenObject(t.o,cam)
             if p then
                 local delta=c-p
@@ -259,24 +260,24 @@ local function detect(cam)
             end
         end
     end
-    -- Cursor direction is an estimate when the cue stick cannot be identified.
     if not direction then
         local delta=UIS:GetMouseLocation()-c
-        if delta.Magnitude<1 then return nil end
-        direction=delta.Unit
+        direction=delta.Magnitude>1 and delta.Unit or Vector2.new(1,0)
     end
-    return rect,c,r,found,direction
+    return rect,nil,c,r,found,direction
 end
 local function redraw(cam)
     lines:ClearAllChildren()
     if not enabled then return end
-    local r,d
-    bounds,cue,r,targets,d=detect(cam)
+    local r,d,reason
+    bounds,reason,cue,r,targets,d=detect(cam)
     if not bounds then
-        if not warned then warn("[verko/pool] table or ball schema not detected; overlay hidden");warned=true end
+        if reason~=lastReason then warn("[verko/pool v1.5] "..tostring(reason));lastReason=reason end
+        warned=true
         return
     end
-    if warned then print("[verko/pool] table detected | targets "..#targets) end
+    if warned or lastReason=="" then print("[verko/pool v1.5] table detected | targets "..#targets) end
+    lastReason="ok"
     warned=false
     local low=bounds.min+Vector2.new(r,r)
     local high=bounds.max-Vector2.new(r,r)
@@ -292,6 +293,7 @@ local function redraw(cam)
         end
     end
 end
+print("[verko/pool] v1.5 loaded")
 scan()
 local elapsed,scanTime=0,0
 local render=RunService.RenderStepped:Connect(function(dt)
