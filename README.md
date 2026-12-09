@@ -4,16 +4,19 @@
 
 **by aunvek & GPT-6.2**
 
-v1.0 Beta — independent 2D pool practice simulator inspired by 8-ball pool. Does not connect to or read Roblox game state.
+## Roblox / Luau — v1.1 Beta
 
-## Run
+`verko.lua` is a self-contained native Roblox LocalScript for a practice pool table.
 
-Download or clone the repository and open `index.html` in a browser. No dependencies or server needed. Choose a training layout, aim by clicking the table, adjust power and press Shoot. Reset after a scratch or to repeat a shot. Enable trajectory prediction to study cushions and collisions.
+1. Open an experience you own in Roblox Studio.
+2. Create a LocalScript in StarterPlayer > StarterPlayerScripts.
+3. Paste the contents of [verko.lua](verko.lua).
+4. Press Play. Click or tap the practice table to aim, adjust force with +/- and press TACAR. Insert toggles the panel.
 
-## Physics
+Includes six pockets, equal-mass collisions, cushions, friction, 240 Hz fixed simulation steps, trajectory preview, three practice layouts and reset. All balls and trajectories are simulated locally in a separate ScreenGui. It does not inspect or modify the live 8 Ball Duels table, automate live shots, or connect to its remotes.
 
-Fixed 240 Hz steps, equal-mass ball collisions, cushion restitution, rolling deceleration and six pockets. Preview simulates a cloned board, so it cannot move the real balls. Simplified model: no spin, cue elevation, exact pocket geometry or official 8-ball rules. Not calibrated to 8 Ball Duels.
+The Roblox port is not yet runtime-tested in Studio. Physics is approximate, without spin or official 8-ball rules, and not calibrated to 8 Ball Duels.
 
-## Tests
+## Browser edition — v1.0 Beta
 
-Run `node tests.js` (Node.js installed). The initial physics checks were executed during development; the browser UI still requires manual testing.
+The original browser simulator is retained: open `index.html` locally. Run `node tests.js` to check the JavaScript physics. The eight initial JavaScript checks passed; they are not tests of the Luau port.
