@@ -4,21 +4,25 @@
 
 **by aunvek & GPT-6.2**
 
-## v1.5 Beta — automatic trajectory overlay
+## v1.6 Beta — table-space trajectory overlay
 
-Experimental Luau overlay that draws directly over the existing 8 Ball Duels table. No menu, separate table or manual marking.
+Experimental Luau overlay. No menu or separate table. Insert toggles lines; End closes the overlay.
 
-```lua
-loadstring(game:HttpGet("https://raw.githubusercontent.com/aunvek/verko-pool/main/verko.lua"))()
-```
+White = cue ball; gold = object ball; cyan = cue ball after impact.
 
-Insert toggles the lines; End closes the overlay. White = cue ball, gold = object ball, cyan = cue ball after impact.
+## Architecture
 
-## Compatibility
+- Identifies the observed Balls/Ball0..Ball15 and TableModel/PoolTable_N meshes.
+- Calculates collisions in a horizontal table-local plane using mesh dimensions and ball radius, then projects the result onto the screen.
+- Reuses line and marker instances instead of recreating them every frame.
+- Limits visual updates to 60 Hz, refreshes object discovery every two seconds, hides prediction while observed balls are moving, and cleans up render/input connections on exit.
+- Estimates shot direction from recognized cue geometry or a pointer ray; retains pointer direction during power charging.
+- Handles transient missing objects and render errors without repeatedly printing the same warning.
 
-Automatic discovery uses conservative object-name and geometry heuristics for visible Workspace or PlayerGui objects. A user diagnostic confirmed visible MeshParts named Ball0 through Ball15 (as present in the match) under Balls, and PoolTable_1 under TableModel. The detector now recognizes numbered table meshes and estimates apparent ball radii from world-space dimensions. Actual cushion boundaries and cue direction remain unverified. If no matching table/balls are found, the overlay remains hidden and emits a warning. Aim uses a recognized cue stick or an estimated cursor direction. Rectangular screen-space collision model, no spin or force calibration. Does not automate shots or access remotes.
+## Research and limitations
 
-Runtime compatibility has not been tested. Use only where permitted. Review source before running remote code.
+The studio's public [development log](https://devquo.games/) describes a 2D physics engine rendered in 3D, cue-ball spin, and changes to pocket positions and replication. The [official game page](https://www.roblox.com/games/116921506811323/8-Ball-Duels) lists equipment, trickshots and 9-ball mode, and warns of permanent bans for cheating.
 
+The exact physics constants, cushion and pocket geometry, current cue orientation, power and spin are not verified. Cushion inset fractions and collision behavior are approximations. No multi-ball time simulation, calibrated force or spin model. No remotes or automated shots.
 
-v1.5 uses the observed Balls/Ball0 and TableModel/PoolTable_N naming directly and reports the specific failed detection stage in the console. Runtime remains unverified.
+The new version has been source-reviewed, not runtime-tested in Roblox. Use only in an authorized environment. Review any remote code before running it.
