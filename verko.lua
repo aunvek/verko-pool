@@ -1,4 +1,4 @@
--- verko. / pool v1.7-beta | by aunvek & GPT-6.2
+-- verko. / pool v1.8-beta | by aunvek & GPT-6.2
 -- Automatic best-effort trajectory overlay, no menu or manual calibration.
 -- Ball and table names confirmed by user diagnostic; cushion offsets and aim remain estimates.
 if game.PlaceId ~= 116921506811323 and game.GameId ~= 10526463655 then return end
@@ -84,10 +84,10 @@ local function circle(p,r,color,filled)
     f.Visible=true
 end
 local EPS=.001
--- Independent approximate 2-D model. All coefficients are estimates.
-local PHYS={rail=.78,ball=.94,drag=.65,maxSpeed=2.4,curve=1.15,maxTime=8,maxSteps=4000}
-local function simulate(snapshot,rect,direction,power)
-    local balls,paths={},{}
+-- Estimated parameters, not extracted from the game.
+local PHYS={rail=.78,railTangent=.96,ball=.94,drag=.65,maxSpeed=2.4,curve=1.15,maxTime=8,maxSteps=6000}
+local function simulate(snapshot,rect,direction,power,yieldWork)
+    local balls,paths,outcomes={},{},{}
     local width=rect.max.X-rect.min.X
     local drag=PHYS.drag*width
     local minR=math.huge
@@ -96,48 +96,83 @@ local function simulate(snapshot,rect,direction,power)
         paths[i]={b.p}
         minR=math.min(minR,b.r)
     end
-    if #balls==0 or power<=0 then return paths end
+    if #balls==0 or power<=0 or width<=EPS then return paths,outcomes,true end
     local speed=PHYS.maxSpeed*width*math.clamp(power,0,1)^PHYS.curve
-    balls[1].v=direction*speed
-    local dt=math.min(1/120,minR*.4/math.max(speed,EPS))
+    balls[1].v=direction.Unit*speed
     local lo,hi=rect.min,rect.max
     local mid=(lo.X+hi.X)/2
-    local pockets={lo,Vector2.new(mid,lo.Y),Vector2.new(hi.X,lo.Y),Vector2.new(lo.X,hi.Y),Vector2.new(mid,hi.Y),hi}
+    local pockets=rect.pockets or {
+        {p=lo,r=minR*2.25},{p=Vector2.new(mid,lo.Y),r=minR*2.25},
+        {p=Vector2.new(hi.X,lo.Y),r=minR*2.25},{p=Vector2.new(lo.X,hi.Y),r=minR*2.25},
+        {p=Vector2.new(mid,hi.Y),r=minR*2.25},{p=hi,r=minR*2.25}
+    }
     local function sample(i,p,force)
         local path=paths[i]
-        if #path>=160 then return end
         local last=path[#path]
-        if (p-last).Magnitude>(force and EPS or minR*1.4) then table.insert(path,p) end
+        if (p-last).Magnitude<=(force and EPS or minR*1.8) then return end
+        if #path>=192 then
+            -- Keep the start and latest endpoint; never label a truncated point as final.
+            path[#path]=p
+        else table.insert(path,p) end
     end
-    for n=1,math.min(PHYS.maxSteps,math.ceil(PHYS.maxTime/dt)) do
-        local any=false
+    local function pocketHit(a,b)
+        local d=b-a
+        local dd=d:Dot(d)
+        local earliest,hit=nil,nil
+        for _,p in ipairs(pockets) do
+            local rel=a-p.p
+            local c=rel:Dot(rel)-p.r*p.r
+            local t=nil
+            if c<=0 then t=0
+            elseif dd>EPS*EPS then
+                local bb=rel:Dot(d)
+                local disc=bb*bb-dd*c
+                if bb<0 and disc>=0 then
+                    local root=(-bb-math.sqrt(disc))/dd
+                    if root>=0 and root<=1 then t=root end
+                end
+            end
+            if t and (not earliest or t<earliest) then earliest,hit=t,a+d*t end
+        end
+        return hit
+    end
+    local elapsed=0
+    local complete=false
+    for n=1,PHYS.maxSteps do
+        local maxV=0
+        for _,b in ipairs(balls) do if b.active then maxV=math.max(maxV,b.v.Magnitude) end end
+        if maxV<=EPS then complete=true;break end
+        if elapsed>=PHYS.maxTime then break end
+        local dt=math.min(1/180,minR*.22/maxV,PHYS.maxTime-elapsed)
+        if dt<=0 then break end
+        elapsed=elapsed+dt
         for i,b in ipairs(balls) do
             if b.active and b.v.Magnitude>EPS then
-                any=true
-                b.p=b.p+b.v*dt
-                for _,p in ipairs(pockets) do
-                    if (b.p-p).Magnitude<b.r*2.25 then
-                        sample(i,b.p,true)
-                        b.active=false
-                        b.v=Vector2.zero
-                        break
-                    end
-                end
-                if b.active then
+                local mag=b.v.Magnitude
+                local nextSpeed=math.max(0,mag-drag*dt)
+                local moveTime=math.min(dt,mag/drag)
+                local proposed=b.p+b.v.Unit*((mag+nextSpeed)*.5*moveTime)
+                local hit=pocketHit(b.p,proposed)
+                if hit then
+                    b.p=hit;b.active=false;b.v=Vector2.zero;outcomes[i]="pocket"
+                    sample(i,hit,true)
+                else
+                    b.p=proposed
+                    b.v=nextSpeed>EPS and b.v.Unit*nextSpeed or Vector2.zero
                     local x,y,vx,vy=b.p.X,b.p.Y,b.v.X,b.v.Y
                     local bounced=false
-                    if x<lo.X+b.r then x=lo.X+b.r;if vx<0 then vx=-vx*PHYS.rail;bounced=true end end
-                    if x>hi.X-b.r then x=hi.X-b.r;if vx>0 then vx=-vx*PHYS.rail;bounced=true end end
-                    if y<lo.Y+b.r then y=lo.Y+b.r;if vy<0 then vy=-vy*PHYS.rail;bounced=true end end
-                    if y>hi.Y-b.r then y=hi.Y-b.r;if vy>0 then vy=-vy*PHYS.rail;bounced=true end end
-                    b.p=Vector2.new(x,y)
-                    b.v=Vector2.new(vx,vy)
-                    if bounced then sample(i,b.p,true) end
+                    if x<lo.X+b.r then x=lo.X+b.r;if vx<0 then vx=-vx*PHYS.rail;vy=vy*PHYS.railTangent;bounced=true end end
+                    if x>hi.X-b.r then x=hi.X-b.r;if vx>0 then vx=-vx*PHYS.rail;vy=vy*PHYS.railTangent;bounced=true end end
+                    if y<lo.Y+b.r then y=lo.Y+b.r;if vy<0 then vy=-vy*PHYS.rail;vx=vx*PHYS.railTangent;bounced=true end end
+                    if y>hi.Y-b.r then y=hi.Y-b.r;if vy>0 then vy=-vy*PHYS.rail;vx=vx*PHYS.railTangent;bounced=true end end
+                    b.p=Vector2.new(x,y);b.v=Vector2.new(vx,vy)
+                    if bounced or nextSpeed<=EPS then sample(i,b.p,true) end
                 end
             end
         end
-        if not any then break end
-        for pass=1,2 do
+        -- Iterative contact resolution handles crowded racks and chained impacts.
+        for pass=1,4 do
+            local changed=false
             for i=1,#balls-1 do
                 local a=balls[i]
                 if a.active then
@@ -145,38 +180,39 @@ local function simulate(snapshot,rect,direction,power)
                         local b=balls[j]
                         if b.active then
                             local delta=b.p-a.p
-                            local dist=delta.Magnitude
                             local reach=a.r+b.r
-                            if dist<reach then
+                            local squared=delta:Dot(delta)
+                            if squared<reach*reach then
+                                local dist=math.sqrt(squared)
                                 local normal=dist>EPS and delta/dist or Vector2.new(1,0)
                                 local relative=(b.v-a.v):Dot(normal)
-                                local correction=(reach-dist)*.5
-                                a.p=a.p-normal*correction
-                                b.p=b.p+normal*correction
-                                if relative<0 then
-                                    sample(i,a.p,true)
-                                    sample(j,b.p,true)
-                                    local impulse=-(1+PHYS.ball)*relative*.5
-                                    a.v=a.v-normal*impulse
-                                    b.v=b.v+normal*impulse
+                                if relative<0 or (a.v.Magnitude>EPS or b.v.Magnitude>EPS) then
+                                    local correction=math.max(0,reach-dist-EPS*.1)*.5
+                                    a.p=a.p-normal*correction;b.p=b.p+normal*correction
+                                    if relative<0 then
+                                        sample(i,a.p,true);sample(j,b.p,true)
+                                        local impulse=-(1+PHYS.ball)*relative*.5
+                                        a.v=a.v-normal*impulse;b.v=b.v+normal*impulse
+                                    end
+                                    changed=true
                                 end
                             end
                         end
                     end
                 end
             end
+            if not changed then break end
         end
-        for i,b in ipairs(balls) do
-            if b.active then
-                local mag=b.v.Magnitude
-                local remaining=math.max(0,mag-drag*dt)
-                b.v=remaining>EPS and b.v*(remaining/mag) or Vector2.zero
-                if n%6==0 or (mag>EPS and remaining<=EPS) then sample(i,b.p,remaining<=EPS) end
-            end
+        if n%8==0 then
+            for i,b in ipairs(balls) do if b.active then sample(i,b.p,false) end end
         end
+        if yieldWork and n%12==0 then yieldWork() end
     end
-    for i,b in ipairs(balls) do sample(i,b.p,true) end
-    return paths
+    for i,b in ipairs(balls) do
+        sample(i,b.p,true)
+        if not outcomes[i] then outcomes[i]=b.v.Magnitude<=EPS and "rest" or "partial" end
+    end
+    return paths,outcomes,complete
 end
 -- Names are conservative hints, not a confirmed schema of 8 Ball Duels.
 local function norm(s) return string.lower(s):gsub("[^%w]","") end
@@ -255,9 +291,9 @@ local function sphereRadius(o,cam)
     if not (a and b and c and d) then return nil end
     return ((b-a).Magnitude+(d-c).Magnitude)/4
 end
-local candidates={balls={},tables={},sticks={},power={}}
+local candidates={balls={},tables={},sticks={},power={},pockets={}}
 local function scan()
-    local nextSet={balls={},tables={},sticks={},power={}}
+    local nextSet={balls={},tables={},sticks={},power={},pockets={}}
     for _,root in ipairs({workspace,pg}) do
         for _,o in ipairs(root:GetDescendants()) do
             if (o:IsA("BasePart") or o:IsA("Model") or o:IsA("GuiObject")) and not o:IsDescendantOf(gui) then
@@ -265,6 +301,7 @@ local function scan()
                 if id~=nil then table.insert(nextSet.balls,{o=o,id=id,root=root}) end
                 if tableName(o) then table.insert(nextSet.tables,{o=o,root=root}) end
                 if stickName(o) then table.insert(nextSet.sticks,{o=o,root=root}) end
+                if root==workspace and o:IsA("BasePart") and norm(o.Name):match("^pocket%d+$") then table.insert(nextSet.pockets,o) end
                 if root==pg and (o:IsA("TextLabel") or o:IsA("TextButton")) then table.insert(nextSet.power,o) end
             end
         end
@@ -307,12 +344,21 @@ local function mouseDirection(cam,world,p)
     return delta.Unit
 end
 -- Use the displayed percentage rather than treating mouse drag as power.
+local powerLabel=nil
+local function parsePower(o)
+    if not o or not o.Parent or not visibleGui(o) then return nil end
+    local text=o.Text:gsub("<[^>]+>",""):gsub(",",".")
+    local percent=tonumber(text:match("^%s*(%d+%.?%d*)%s*%%%s*$"))
+    if percent and percent>=0 and percent<=100 then return percent/100 end
+end
 local function readPower(cam)
+    local cached=parsePower(powerLabel)
+    if cached~=nil then return cached end
     local best,score=nil,-math.huge
     for _,o in ipairs(candidates.power) do
         if o.Parent and visibleGui(o) then
-            local percent=tonumber(o.Text:match("^%s*(%d+%.?%d*)%s*%%%s*$"))
-            if percent and percent>=0 and percent<=100 then
+            local percent=parsePower(o)
+            if percent~=nil then
                 local p=o.AbsolutePosition+o.AbsoluteSize/2
                 local ancestor=o
                 local relevant,named=false,false
@@ -324,7 +370,7 @@ local function readPower(cam)
                 end
                 if relevant and (named or (p.X<cam.ViewportSize.X*.15 and p.Y>cam.ViewportSize.Y*.3)) then
                     local rank=(named and 1000 or 0)-p.X
-                    if rank>score then best,score=percent/100,rank end
+                    if rank>score then best,score=percent,rank;powerLabel=o end
                 end
             end
         end
@@ -375,6 +421,20 @@ local function detect(cam)
     local half=Vector2.new(chosen.w*(.5-.047),chosen.h*(.5-.085))
     if half.X<=r or half.Y<=r then return nil,"invalid table bounds" end
     local rect={min=-half,max=half}
+    -- Only use actual pocket geometry when all six plausible, unique centers are available.
+    local measured={}
+    for _,o in ipairs(candidates.pockets) do
+        if o.Parent and math.abs(o.Position.Y-ball.Position.Y)<r*5 then
+            local p=toLocal(o.Position,chosen)
+            local nearEdge=math.min(math.abs(math.abs(p.X)-half.X),math.abs(math.abs(p.Y)-half.Y))<r*3
+            if nearEdge and math.abs(p.X)<=half.X+r*3 and math.abs(p.Y)<=half.Y+r*3 then
+                local duplicate=false
+                for _,v in ipairs(measured) do if (v.p-p).Magnitude<r*2 then duplicate=true;break end end
+                if not duplicate then table.insert(measured,{p=p,r=math.clamp(math.min(o.Size.X,o.Size.Z)/2,r*1.1,r*3)}) end
+            end
+        end
+    end
+    if #measured==6 then rect.pockets=measured end
     local found={{id=0,p=c,r=r}}
     local nextPositions={}
     local now=os.clock()
@@ -416,45 +476,65 @@ local function detect(cam)
     table.sort(found,function(a,b) return a.id<b.id end)
     return rect,nil,c,r,found,direction,readPower(cam)
 end
-local cachedKey,cachedPaths=nil,nil
+local cachedKey,cachedPaths,cachedOutcomes=nil,nil,nil
+local job,jobKey=nil,nil
+local function clearPrediction()
+    cachedKey,cachedPaths,cachedOutcomes=nil,nil,nil
+    job,jobKey=nil,nil
+end
 local function signature(rect,balls,d,power)
     local r=balls[1].r
-    local q=math.max(EPS,r*.04)
-    local parts={math.floor(power*100+.5),math.floor(d.X*500+.5),math.floor(d.Y*500+.5),math.floor(rect.min.X/q+.5),math.floor(rect.min.Y/q+.5),math.floor(rect.max.X/q+.5),math.floor(rect.max.Y/q+.5)}
+    local q=math.max(EPS,r*.025)
+    local parts={math.floor(power*200+.5),math.floor(d.X*700+.5),math.floor(d.Y*700+.5),math.floor(rect.min.X/q+.5),math.floor(rect.min.Y/q+.5),math.floor(rect.max.X/q+.5),math.floor(rect.max.Y/q+.5)}
     for _,b in ipairs(balls) do
-        table.insert(parts,b.id)
-        table.insert(parts,math.floor(b.p.X/q+.5))
-        table.insert(parts,math.floor(b.p.Y/q+.5))
-        table.insert(parts,math.floor(b.r/q+.5))
+        table.insert(parts,b.id);table.insert(parts,math.floor(b.p.X/q+.5));table.insert(parts,math.floor(b.p.Y/q+.5));table.insert(parts,math.floor(b.r/q+.5))
+    end
+    for _,p in ipairs(rect.pockets or {}) do
+        table.insert(parts,math.floor(p.p.X/q+.5));table.insert(parts,math.floor(p.p.Y/q+.5));table.insert(parts,math.floor(p.r/q+.5))
     end
     return table.concat(parts,":")
 end
 local function redraw(cam)
-    if not enabled then return end
+    if not enabled then clearPrediction();return end
     local r,d,reason,power
     bounds,reason,cue,r,targets,d,power=detect(cam)
     if not bounds then
-        if reason~=lastReason and reason~="balls moving" then warn("[verko/pool v1.7] "..tostring(reason)) end
+        clearPrediction()
+        if reason~=lastReason and reason~="balls moving" then warn("[verko/pool v1.8] "..tostring(reason)) end
         lastReason=reason
         return
     end
     if power==nil then
-        if lastReason~="power missing" then warn("[verko/pool v1.7] power percentage not detected; extended paths hidden") end
+        clearPrediction()
+        if lastReason~="power missing" then warn("[verko/pool v1.8] power percentage not detected; extended paths hidden") end
         lastReason="power missing"
         return
     end
-    if lastReason~="ok" and lastReason~="balls moving" then print("[verko/pool v1.7] table and power detected | balls "..#targets) end
+    if lastReason~="ok" and lastReason~="balls moving" then print("[verko/pool v1.8] table and power detected | balls "..#targets) end
     lastReason="ok"
-    -- Zero force means no extra prediction: keep the game's native aim guide.
-    if power<=0 then cachedKey=nil;cachedPaths=nil;return end
+    if power<=0 then clearPrediction();return end
     local key=signature(bounds,targets,d,power)
     if key~=cachedKey then
-        cachedPaths=simulate(targets,bounds,d,power)
-        cachedKey=key
+        if jobKey~=key then
+            -- Snapshot captured by this coroutine; discard stale jobs on input changes.
+            local snapshot,rect,dir,p=targets,bounds,d,power
+            job=coroutine.create(function() return simulate(snapshot,rect,dir,p,coroutine.yield) end)
+            jobKey=key
+            cachedPaths,cachedOutcomes=nil,nil
+        end
+        local deadline=os.clock()+.0025
+        repeat
+            local ok,paths,outcomes=coroutine.resume(job)
+            if not ok then clearPrediction();error(paths) end
+            if coroutine.status(job)=="dead" then
+                cachedPaths,cachedOutcomes,cachedKey=paths,outcomes,key
+                job,jobKey=nil,nil
+                break
+            end
+        until os.clock()>=deadline
     end
-    if not cachedPaths then return end
-    -- Keep at most 480 visible segments, merge nearly straight runs.
-    local budget=480
+    if not cachedPaths or cachedKey~=key then return end
+    local budget=320
     for i,path in ipairs(cachedPaths) do
         if #path>1 then
             local color=targets[i].id==0 and white or gold
@@ -464,24 +544,26 @@ local function redraw(cam)
                 local nextPoint=path[j+1]
                 local v=p-from
                 local w=nextPoint and nextPoint-p
-                if not w or v.Magnitude<EPS or w.Magnitude<EPS or v.Unit:Dot(w.Unit)<.999 then
+                if not w or v.Magnitude<EPS or w.Magnitude<EPS or v.Unit:Dot(w.Unit)<.9995 then
                     if budget<=0 then return end
-                    segment(from,p,color,2)
+                    segment(from,p,color,targets[i].id==0 and 2 or 1.5)
                     budget=budget-1
                     from=p
                 end
             end
-            circle(path[#path],targets[i].r*.24,color,true)
+            local outcome=cachedOutcomes and cachedOutcomes[i]
+            if outcome=="pocket" then circle(path[#path],targets[i].r*.45,cyan,false)
+            elseif outcome=="rest" then circle(path[#path],targets[i].r*.24,color,true) end
         end
     end
 end
-print("[verko/pool] v1.7 loaded | power-aware multi-ball physics")
+print("[verko/pool] v1.8 loaded | bounded multi-ball solver")
 scan()
 local elapsed,scanTime=0,0
 local render=RunService.RenderStepped:Connect(function(dt)
     elapsed=elapsed+dt;scanTime=scanTime+dt
-    if scanTime>=2 then scanTime=0;scan() end
-    if elapsed<1/30 then return end
+    if scanTime>=2 then scanTime=0;local ok,err=pcall(scan);if not ok then warn("[verko/pool] scan: "..tostring(err)) end end
+    if elapsed<1/60 then return end
     elapsed=0
     local cam=workspace.CurrentCamera
     resetDraw()
@@ -489,14 +571,14 @@ local render=RunService.RenderStepped:Connect(function(dt)
         local ok,err=pcall(redraw,cam)
         if not ok then
             resetDraw()
-            if lastReason~="runtime error" then warn("[verko/pool v1.7] "..tostring(err));lastReason="runtime error" end
+            if lastReason~="runtime error" then warn("[verko/pool v1.8] "..tostring(err));lastReason="runtime error" end
         end
     end
     finishDraw()
 end)
 local input=UIS.InputBegan:Connect(function(key,processed)
     if processed then return end
-    if key.KeyCode==Enum.KeyCode.Insert then enabled=not enabled;lines.Visible=enabled end
+    if key.KeyCode==Enum.KeyCode.Insert then enabled=not enabled;lines.Visible=enabled;clearPrediction() end
     if key.KeyCode==Enum.KeyCode.End then gui:Destroy() end
 end)
 gui.Destroying:Connect(function() render:Disconnect();input:Disconnect() end)
