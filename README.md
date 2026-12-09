@@ -4,24 +4,27 @@
 
 **by aunvek & GPT-6.2**
 
-## v1.7 Beta — finite-energy multi-ball prediction
+## v1.8 Beta
 
-Experimental Luau overlay, without a menu or a separate table. Insert toggles lines; End closes the overlay.
+Experimental trajectory model in Luau. No menu or separate table. Insert toggles lines; End closes the overlay.
 
-White = cue ball; gold = other moving balls. Endpoint markers show simulated final positions, not guaranteed outcomes.
+White = cue ball; gold = other moving balls; cyan ring = predicted pocket. A final marker is omitted for a ball that has not stopped within the simulation limit.
 
-## Changes
+## Improvements
 
-- Reads the visible power percentage from the pool interface. If it is absent or zero, no extended path is displayed.
-- Simulates all detected balls, with individual estimated radii, velocity, friction, energy loss, cushion reflections, pocket capture and chained equal-mass collisions.
-- Uses adaptive bounded integration steps, a finite time horizon, cached trajectories and reusable visual instances. Visual refresh is capped at 30 Hz to limit computation.
-- Maintains the table-local plane and hides predictions while real balls are moving.
-- Does not send shot commands or modify the game's state.
+- Table-local geometry and independent ball radii.
+- Adaptive small integration steps, trapezoidal friction integration, four contact-resolution passes, finite energy, swept pocket detection, and tangential cushion loss.
+- Uses six plausible visible pocket centers if found; otherwise uses estimated geometry. Prefers a plausible visible native aim-guide segment, then recognized cue geometry, then pointer direction.
+- Caches the visible power label, including decimal formatting. No extended paths at zero or unknown power.
+- Cooperative simulation with a soft CPU budget; cancels stale jobs on changes in quantized shot inputs. Reuses visual instances and bounds the number of path segments.
+- Does not automate shots, send remotes or modify live physics.
 
-## Verification and limitations
+## Regression harness
 
-Seven numerical tests of the simulation logic passed under Lua 5.4 with a Vector2 compatibility shim: zero power, increasing distance with power, chain collisions, untouched stationary ball, unchanged input snapshot, cushion bounce and pocket capture. These tests do not validate the Roblox integration.
+Run `lua tests.lua` from the repository root with Lua 5.4. The harness extracts the actual solver from verko.lua and checks nine scenarios with a Vector2 compatibility shim. The harness is supplied but has not been executed for this release. Source checks only; Roblox integration remains untested.
 
-The studio's [public development log](https://devquo.games/) confirms a custom 2D physics engine rendered in 3D. The [equipment catalog](https://8ballduels-wiki.wiki/wiki/equipment/) reports different cue attributes but no exact conversion formula. The simulation's power curve, drag, restitution, cushion offsets and pocket capture radius are estimates. Spin and cue-specific force multipliers are not calibrated. Exact native cue direction and percentage-label detection remain untested in-game. No measured frame-time or accuracy guarantee.
+## Research and limitations
 
-Use only in authorized environments. Review remote code before running. Runtime compatibility is unverified.
+[Devquo development log](https://devquo.games/) describes the custom 2D physics engine rendered in 3D. [Dr. Dave's technical proofs](https://drdavepoolinfo.com/technical-proof/) explain rolling resistance and inelastic impacts. [Pooltool documentation](https://pooltool.readthedocs.io/en/latest/autoapi/pooltool/physics/index.html) describes separate collision/friction models. These references inform modeling, not the game's exact constants.
+
+Force curve, cushion inset, friction, restitution and fallback pocket sizes are estimates. Native aim-guide element identification is heuristic. Spin and cue-specific force multipliers are not calibrated. The time budget is soft, not a guaranteed frame-time bound. Live accuracy and performance require measured validation. Use only where permitted and review remote source before running.
