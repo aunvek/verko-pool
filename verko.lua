@@ -1,4 +1,4 @@
--- verko. / pool v1.6-beta | by aunvek & GPT-6.2
+-- verko. / pool v1.7-beta | by aunvek & GPT-6.2
 -- Automatic best-effort trajectory overlay, no menu or manual calibration.
 -- Ball and table names confirmed by user diagnostic; cushion offsets and aim remain estimates.
 if game.PlaceId ~= 116921506811323 and game.GameId ~= 10526463655 then return end
@@ -84,61 +84,100 @@ local function circle(p,r,color,filled)
     f.Visible=true
 end
 local EPS=.001
--- Calibrate the rectangle at the inner edge of the cushions; offset by ball radius.
-local function rail(p,d,r)
-    local low=bounds.min+Vector2.new(r,r)
-    local high=bounds.max-Vector2.new(r,r)
-    local tx,ty=math.huge,math.huge
-    if d.X>EPS then tx=(high.X-p.X)/d.X elseif d.X< -EPS then tx=(low.X-p.X)/d.X end
-    if d.Y>EPS then ty=(high.Y-p.Y)/d.Y elseif d.Y< -EPS then ty=(low.Y-p.Y)/d.Y end
-    local t=math.min(tx,ty)
-    if t< -EPS or t==math.huge then return nil end
-    return math.max(0,t),math.abs(tx-t)<EPS,math.abs(ty-t)<EPS
-end
-local function ballHit(p,d,skip,r)
-    local best,index=nil,nil
-    for i,c in ipairs(targets) do
-        if i~=skip then
-            local offset=c-p
-            local projection=offset:Dot(d)
-            local discriminant=4*r*r-(offset:Dot(offset)-projection*projection)
-            if projection>0 and discriminant>=0 then
-                local t=projection-math.sqrt(discriminant)
-                if t>=-EPS and (not best or t<best) then best=math.max(0,t);index=i end
+-- Independent approximate 2-D model. All coefficients are estimates.
+local PHYS={rail=.78,ball=.94,drag=.65,maxSpeed=2.4,curve=1.15,maxTime=8,maxSteps=4000}
+local function simulate(snapshot,rect,direction,power)
+    local balls,paths={},{}
+    local width=rect.max.X-rect.min.X
+    local drag=PHYS.drag*width
+    local minR=math.huge
+    for i,b in ipairs(snapshot) do
+        balls[i]={id=b.id,p=b.p,r=b.r,v=Vector2.zero,active=true}
+        paths[i]={b.p}
+        minR=math.min(minR,b.r)
+    end
+    if #balls==0 or power<=0 then return paths end
+    local speed=PHYS.maxSpeed*width*math.clamp(power,0,1)^PHYS.curve
+    balls[1].v=direction*speed
+    local dt=math.min(1/120,minR*.4/math.max(speed,EPS))
+    local lo,hi=rect.min,rect.max
+    local mid=(lo.X+hi.X)/2
+    local pockets={lo,Vector2.new(mid,lo.Y),Vector2.new(hi.X,lo.Y),Vector2.new(lo.X,hi.Y),Vector2.new(mid,hi.Y),hi}
+    local function sample(i,p,force)
+        local path=paths[i]
+        if #path>=160 then return end
+        local last=path[#path]
+        if (p-last).Magnitude>(force and EPS or minR*1.4) then table.insert(path,p) end
+    end
+    for n=1,math.min(PHYS.maxSteps,math.ceil(PHYS.maxTime/dt)) do
+        local any=false
+        for i,b in ipairs(balls) do
+            if b.active and b.v.Magnitude>EPS then
+                any=true
+                b.p=b.p+b.v*dt
+                for _,p in ipairs(pockets) do
+                    if (b.p-p).Magnitude<b.r*2.25 then
+                        sample(i,b.p,true)
+                        b.active=false
+                        b.v=Vector2.zero
+                        break
+                    end
+                end
+                if b.active then
+                    local x,y,vx,vy=b.p.X,b.p.Y,b.v.X,b.v.Y
+                    local bounced=false
+                    if x<lo.X+b.r then x=lo.X+b.r;if vx<0 then vx=-vx*PHYS.rail;bounced=true end end
+                    if x>hi.X-b.r then x=hi.X-b.r;if vx>0 then vx=-vx*PHYS.rail;bounced=true end end
+                    if y<lo.Y+b.r then y=lo.Y+b.r;if vy<0 then vy=-vy*PHYS.rail;bounced=true end end
+                    if y>hi.Y-b.r then y=hi.Y-b.r;if vy>0 then vy=-vy*PHYS.rail;bounced=true end end
+                    b.p=Vector2.new(x,y)
+                    b.v=Vector2.new(vx,vy)
+                    if bounced then sample(i,b.p,true) end
+                end
+            end
+        end
+        if not any then break end
+        for pass=1,2 do
+            for i=1,#balls-1 do
+                local a=balls[i]
+                if a.active then
+                    for j=i+1,#balls do
+                        local b=balls[j]
+                        if b.active then
+                            local delta=b.p-a.p
+                            local dist=delta.Magnitude
+                            local reach=a.r+b.r
+                            if dist<reach then
+                                local normal=dist>EPS and delta/dist or Vector2.new(1,0)
+                                local relative=(b.v-a.v):Dot(normal)
+                                local correction=(reach-dist)*.5
+                                a.p=a.p-normal*correction
+                                b.p=b.p+normal*correction
+                                if relative<0 then
+                                    sample(i,a.p,true)
+                                    sample(j,b.p,true)
+                                    local impulse=-(1+PHYS.ball)*relative*.5
+                                    a.v=a.v-normal*impulse
+                                    b.v=b.v+normal*impulse
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        for i,b in ipairs(balls) do
+            if b.active then
+                local mag=b.v.Magnitude
+                local remaining=math.max(0,mag-drag*dt)
+                b.v=remaining>EPS and b.v*(remaining/mag) or Vector2.zero
+                if n%6==0 or (mag>EPS and remaining<=EPS) then sample(i,b.p,remaining<=EPS) end
             end
         end
     end
-    return best,index
+    for i,b in ipairs(balls) do sample(i,b.p,true) end
+    return paths
 end
-local function pocketNear(p,r)
-    local a,b=bounds.min,bounds.max
-    local mid=(a.X+b.X)/2
-    for _,c in ipairs({a,Vector2.new(mid,a.Y),Vector2.new(b.X,a.Y),Vector2.new(a.X,b.Y),Vector2.new(mid,b.Y),b}) do
-        if (p-c).Magnitude<r*2.7 then return true end
-    end
-    return false
-end
-local function trace(p,d,color,r,skip,maxBounces)
-    for _=0,maxBounces do
-        local t,flipX,flipY=rail(p,d,r)
-        if not t then return nil end
-        local hit,i=ballHit(p,d,skip,r)
-        if hit and hit<=t then
-            local q=p+d*hit
-            segment(p,q,color,2)
-            circle(q,r,color,false)
-            return q,i,d
-        end
-        local q=p+d*t
-        segment(p,q,color,2)
-        if pocketNear(q,r) then circle(q,r*.35,gold,true);return nil end
-        circle(q,r*.25,color,true)
-        d=Vector2.new(flipX and -d.X or d.X,flipY and -d.Y or d.Y)
-        p=q+d*math.max(EPS,r*.002)
-    end
-    return nil
-end
-
 -- Names are conservative hints, not a confirmed schema of 8 Ball Duels.
 local function norm(s) return string.lower(s):gsub("[^%w]","") end
 local function ballId(o)
@@ -216,9 +255,9 @@ local function sphereRadius(o,cam)
     if not (a and b and c and d) then return nil end
     return ((b-a).Magnitude+(d-c).Magnitude)/4
 end
-local candidates={balls={},tables={},sticks={}}
+local candidates={balls={},tables={},sticks={},power={}}
 local function scan()
-    local nextSet={balls={},tables={},sticks={}}
+    local nextSet={balls={},tables={},sticks={},power={}}
     for _,root in ipairs({workspace,pg}) do
         for _,o in ipairs(root:GetDescendants()) do
             if (o:IsA("BasePart") or o:IsA("Model") or o:IsA("GuiObject")) and not o:IsDescendantOf(gui) then
@@ -226,6 +265,7 @@ local function scan()
                 if id~=nil then table.insert(nextSet.balls,{o=o,id=id,root=root}) end
                 if tableName(o) then table.insert(nextSet.tables,{o=o,root=root}) end
                 if stickName(o) then table.insert(nextSet.sticks,{o=o,root=root}) end
+                if root==pg and (o:IsA("TextLabel") or o:IsA("TextButton")) then table.insert(nextSet.power,o) end
             end
         end
     end
@@ -265,6 +305,31 @@ local function mouseDirection(cam,world,p)
     local delta=toLocal(ray.Origin+ray.Direction*t,p)-toLocal(world,p)
     if delta.Magnitude<EPS then return nil end
     return delta.Unit
+end
+-- Use the displayed percentage rather than treating mouse drag as power.
+local function readPower(cam)
+    local best,score=nil,-math.huge
+    for _,o in ipairs(candidates.power) do
+        if o.Parent and visibleGui(o) then
+            local percent=tonumber(o.Text:match("^%s*(%d+%.?%d*)%s*%%%s*$"))
+            if percent and percent>=0 and percent<=100 then
+                local p=o.AbsolutePosition+o.AbsoluteSize/2
+                local ancestor=o
+                local relevant,named=false,false
+                while ancestor and ancestor~=pg do
+                    local n=norm(ancestor.Name)
+                    if n=="poolgameui" then relevant=true end
+                    if n:find("power",1,true) or n:find("force",1,true) then named=true end
+                    ancestor=ancestor.Parent
+                end
+                if relevant and (named or (p.X<cam.ViewportSize.X*.15 and p.Y>cam.ViewportSize.Y*.3)) then
+                    local rank=(named and 1000 or 0)-p.X
+                    if rank>score then best,score=percent/100,rank end
+                end
+            end
+        end
+    end
+    return best
 end
 local function detect(cam)
     local groups={}
@@ -310,7 +375,7 @@ local function detect(cam)
     local half=Vector2.new(chosen.w*(.5-.047),chosen.h*(.5-.085))
     if half.X<=r or half.Y<=r then return nil,"invalid table bounds" end
     local rect={min=-half,max=half}
-    local found={}
+    local found={{id=0,p=c,r=r}}
     local nextPositions={}
     local now=os.clock()
     for id,o in pairs(best) do
@@ -318,7 +383,11 @@ local function detect(cam)
         if math.abs(p.X)<=half.X+r and math.abs(p.Y)<=half.Y+r and math.abs(o.Position.Y-ball.Position.Y)<r*2 then
             nextPositions[o]=o.Position
             if previous[o] and (previous[o]-o.Position).Magnitude>r*.045 then motionUntil=now+.18 end
-            if id~=0 then table.insert(found,p) end
+            if id~=0 then
+                local size=o.Size
+                local rr=math.min(size.X,size.Y,size.Z)/2
+                if rr>EPS and rr<r*1.8 and rr>r*.5 then table.insert(found,{id=id,p=p,r=rr}) end
+            end
         end
     end
     previous=nextPositions
@@ -344,42 +413,75 @@ local function detect(cam)
     end
     if not direction then return nil,"aim unavailable" end
     plane=chosen
-    return rect,nil,c,r,found,direction
+    table.sort(found,function(a,b) return a.id<b.id end)
+    return rect,nil,c,r,found,direction,readPower(cam)
+end
+local cachedKey,cachedPaths=nil,nil
+local function signature(rect,balls,d,power)
+    local r=balls[1].r
+    local q=math.max(EPS,r*.04)
+    local parts={math.floor(power*100+.5),math.floor(d.X*500+.5),math.floor(d.Y*500+.5),math.floor(rect.min.X/q+.5),math.floor(rect.min.Y/q+.5),math.floor(rect.max.X/q+.5),math.floor(rect.max.Y/q+.5)}
+    for _,b in ipairs(balls) do
+        table.insert(parts,b.id)
+        table.insert(parts,math.floor(b.p.X/q+.5))
+        table.insert(parts,math.floor(b.p.Y/q+.5))
+        table.insert(parts,math.floor(b.r/q+.5))
+    end
+    return table.concat(parts,":")
 end
 local function redraw(cam)
     if not enabled then return end
-    local r,d,reason
-    bounds,reason,cue,r,targets,d=detect(cam)
+    local r,d,reason,power
+    bounds,reason,cue,r,targets,d,power=detect(cam)
     if not bounds then
-        if reason~=lastReason and reason~="balls moving" then warn("[verko/pool v1.6] "..tostring(reason)) end
+        if reason~=lastReason and reason~="balls moving" then warn("[verko/pool v1.7] "..tostring(reason)) end
         lastReason=reason
-        warned=true
         return
     end
-    if lastReason~="ok" and lastReason~="balls moving" then print("[verko/pool v1.6] table detected | targets "..#targets) end
+    if power==nil then
+        if lastReason~="power missing" then warn("[verko/pool v1.7] power percentage not detected; extended paths hidden") end
+        lastReason="power missing"
+        return
+    end
+    if lastReason~="ok" and lastReason~="balls moving" then print("[verko/pool v1.7] table and power detected | balls "..#targets) end
     lastReason="ok"
-    warned=false
-    local low=bounds.min+Vector2.new(r,r)
-    local high=bounds.max-Vector2.new(r,r)
-    local start=Vector2.new(math.clamp(cue.X,low.X,high.X),math.clamp(cue.Y,low.Y,high.Y))
-    local contact,i,incoming=trace(start,d,white,r,nil,3)
-    if contact and i then
-        local delta=targets[i]-contact
-        if delta.Magnitude>EPS then
-            local n=delta.Unit
-            trace(targets[i],n,gold,r,i,2)
-            local tangent=incoming-n*incoming:Dot(n)
-            if tangent.Magnitude>.03 then trace(contact+tangent.Unit*math.max(EPS,r*.002),tangent.Unit,cyan,r,i,2) end
+    -- Zero force means no extra prediction: keep the game's native aim guide.
+    if power<=0 then cachedKey=nil;cachedPaths=nil;return end
+    local key=signature(bounds,targets,d,power)
+    if key~=cachedKey then
+        cachedPaths=simulate(targets,bounds,d,power)
+        cachedKey=key
+    end
+    if not cachedPaths then return end
+    -- Keep at most 480 visible segments, merge nearly straight runs.
+    local budget=480
+    for i,path in ipairs(cachedPaths) do
+        if #path>1 then
+            local color=targets[i].id==0 and white or gold
+            local from=path[1]
+            for j=2,#path do
+                local p=path[j]
+                local nextPoint=path[j+1]
+                local v=p-from
+                local w=nextPoint and nextPoint-p
+                if not w or v.Magnitude<EPS or w.Magnitude<EPS or v.Unit:Dot(w.Unit)<.999 then
+                    if budget<=0 then return end
+                    segment(from,p,color,2)
+                    budget=budget-1
+                    from=p
+                end
+            end
+            circle(path[#path],targets[i].r*.24,color,true)
         end
     end
 end
-print("[verko/pool] v1.6 loaded | world-space geometry")
+print("[verko/pool] v1.7 loaded | power-aware multi-ball physics")
 scan()
 local elapsed,scanTime=0,0
 local render=RunService.RenderStepped:Connect(function(dt)
     elapsed=elapsed+dt;scanTime=scanTime+dt
     if scanTime>=2 then scanTime=0;scan() end
-    if elapsed<1/60 then return end
+    if elapsed<1/30 then return end
     elapsed=0
     local cam=workspace.CurrentCamera
     resetDraw()
@@ -387,7 +489,7 @@ local render=RunService.RenderStepped:Connect(function(dt)
         local ok,err=pcall(redraw,cam)
         if not ok then
             resetDraw()
-            if lastReason~="runtime error" then warn("[verko/pool v1.6] "..tostring(err));lastReason="runtime error" end
+            if lastReason~="runtime error" then warn("[verko/pool v1.7] "..tostring(err));lastReason="runtime error" end
         end
     end
     finishDraw()
