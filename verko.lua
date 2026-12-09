@@ -23,7 +23,7 @@ local lines=ui("Frame",gui,{Size=UDim2.fromScale(1,1),BackgroundTransparency=1,A
 local white=Color3.fromRGB(247,242,227)
 local gold=Color3.fromRGB(255,207,92)
 local cyan=Color3.fromRGB(107,230,255)
-local bounds,cue,aim,targets=nil,nil,nil,{}
+local bounds,cue,targets=nil,nil,{}
 local enabled=true
 local plane=nil
 local linePool,markerPool={},{}
@@ -291,9 +291,9 @@ local function sphereRadius(o,cam)
     if not (a and b and c and d) then return nil end
     return ((b-a).Magnitude+(d-c).Magnitude)/4
 end
-local candidates={balls={},tables={},sticks={},power={},pockets={}}
+local candidates={balls={},tables={},sticks={},power={},pockets={},guides={}}
 local function scan()
-    local nextSet={balls={},tables={},sticks={},power={},pockets={}}
+    local nextSet={balls={},tables={},sticks={},power={},pockets={},guides={}}
     for _,root in ipairs({workspace,pg}) do
         for _,o in ipairs(root:GetDescendants()) do
             if (o:IsA("BasePart") or o:IsA("Model") or o:IsA("GuiObject")) and not o:IsDescendantOf(gui) then
@@ -303,6 +303,13 @@ local function scan()
                 if stickName(o) then table.insert(nextSet.sticks,{o=o,root=root}) end
                 if root==workspace and o:IsA("BasePart") and norm(o.Name):match("^pocket%d+$") then table.insert(nextSet.pockets,o) end
                 if root==pg and (o:IsA("TextLabel") or o:IsA("TextButton")) then table.insert(nextSet.power,o) end
+                if root==pg and (o:IsA("Frame") or o:IsA("ImageLabel")) then
+                    local ancestor=o.Parent
+                    while ancestor and ancestor~=pg do
+                        if ancestor.Name=="AimOverlay" then table.insert(nextSet.guides,o);break end
+                        ancestor=ancestor.Parent
+                    end
+                end
             end
         end
     end
@@ -333,15 +340,53 @@ local function toLocal(world,p)
     local q=world-p.origin
     return Vector2.new(q:Dot(p.u),q:Dot(p.v))
 end
-local function mouseDirection(cam,world,p)
-    local mouse=UIS:GetMouseLocation()
-    local ray=cam:ViewportPointToRay(mouse.X,mouse.Y)
+local function screenToTable(cam,screen,p)
+    local ray=cam:ViewportPointToRay(screen.X,screen.Y)
     if math.abs(ray.Direction.Y)<.00001 then return nil end
     local t=(p.origin.Y-ray.Origin.Y)/ray.Direction.Y
     if t<=0 then return nil end
-    local delta=toLocal(ray.Origin+ray.Direction*t,p)-toLocal(world,p)
+    return toLocal(ray.Origin+ray.Direction*t,p)
+end
+local function mouseDirection(cam,world,p)
+    local point=screenToTable(cam,UIS:GetMouseLocation(),p)
+    if not point then return nil end
+    local delta=point-toLocal(world,p)
     if delta.Magnitude<EPS then return nil end
     return delta.Unit
+end
+-- Only accept visible elongated native guide elements anchored near Ball0.
+-- Native guide layout is not confirmed; reject conflicting candidates.
+local function guideDirection(cam,ball,p,r)
+    local center=project(cam,ball.Position)
+    local edge=project(cam,ball.Position+cam.CFrame.RightVector*r)
+    if not center or not edge then return nil end
+    local px=(edge-center).Magnitude
+    if px<1 then return nil end
+    local winner,best,ambiguous=nil,math.huge,false
+    for _,o in ipairs(candidates.guides) do
+        if o.Parent and visibleGui(o) and (o:IsA("Frame") and o.BackgroundTransparency<.95 or o:IsA("ImageLabel") and o.ImageTransparency<.95) then
+            local size=o.AbsoluteSize
+            local long,short=math.max(size.X,size.Y),math.min(size.X,size.Y)
+            if short>=.5 and long>=px*3 and short<=px*.65 and long/short>=8 then
+                local angle=math.rad(o.AbsoluteRotation+(size.Y>size.X and 90 or 0))
+                local axis=Vector2.new(math.cos(angle),math.sin(angle))
+                local mid=o.AbsolutePosition+size/2
+                local a,b=mid-axis*long/2,mid+axis*long/2
+                local da,db=(a-center).Magnitude,(b-center).Magnitude
+                local near,far=math.min(da,db),da<db and b or a
+                if near<=px*1.8 then
+                    local point=screenToTable(cam,far,p)
+                    local delta=point and point-toLocal(ball.Position,p)
+                    if delta and delta.Magnitude>r*2 then
+                        local dir=delta.Unit
+                        if winner and winner:Dot(dir)<.97 then ambiguous=true end
+                        if near<best then winner,best=dir,near end
+                    end
+                end
+            end
+        end
+    end
+    return not ambiguous and winner or nil
 end
 -- Use the displayed percentage rather than treating mouse drag as power.
 local powerLabel=nil
@@ -434,7 +479,10 @@ local function detect(cam)
             end
         end
     end
-    if #measured==6 then rect.pockets=measured end
+    if #measured==6 then
+        table.sort(measured,function(a,b) return a.p.Y==b.p.Y and a.p.X<b.p.X or a.p.Y<b.p.Y end)
+        rect.pockets=measured
+    end
     local found={{id=0,p=c,r=r}}
     local nextPositions={}
     local now=os.clock()
@@ -452,10 +500,11 @@ local function detect(cam)
     end
     previous=nextPositions
     if now<motionUntil then chargeDirection=nil;return nil,"balls moving" end
-    local direction,nearest=nil,math.huge
+    local direction,nearest=guideDirection(cam,ball,chosen,r),math.huge
+    local fromGuide=direction~=nil
     for _,t in ipairs(candidates.sticks) do
         local o=t.o
-        if o.Parent and o:IsDescendantOf(workspace) and o:IsA("BasePart") and o.Transparency<.99 then
+        if not fromGuide and o.Parent and o:IsDescendantOf(workspace) and o:IsA("BasePart") and o.Transparency<.99 then
             local delta=c-toLocal(o.Position,chosen)
             local distance=delta.Magnitude
             if distance>r*1.5 and distance<r*35 and distance<nearest then
@@ -510,7 +559,7 @@ local function redraw(cam)
         lastReason="power missing"
         return
     end
-    if lastReason~="ok" and lastReason~="balls moving" then print("[verko/pool v1.8] table and power detected | balls "..#targets) end
+    if lastReason~="ok" and lastReason~="balls moving" then print("[verko/pool v1.8] table and power detected | balls "..#targets.." | pockets "..(bounds.pockets and "detected" or "estimated")) end
     lastReason="ok"
     if power<=0 then clearPrediction();return end
     local key=signature(bounds,targets,d,power)
@@ -520,7 +569,7 @@ local function redraw(cam)
             local snapshot,rect,dir,p=targets,bounds,d,power
             job=coroutine.create(function() return simulate(snapshot,rect,dir,p,coroutine.yield) end)
             jobKey=key
-            cachedPaths,cachedOutcomes=nil,nil
+            cachedKey,cachedPaths,cachedOutcomes=nil,nil,nil
         end
         local deadline=os.clock()+.0025
         repeat
